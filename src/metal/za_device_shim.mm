@@ -2591,6 +2591,45 @@ API_AVAILABLE(macos(26.0))
     dispatch_once(&g_nvmtl_load_once, ^{
         init_limits_block();
 
+        // Register Metal public + SPI protocol conformance required by MTLAddDevice and SPI callers.
+        struct SpiProtoMap {
+            const char* cls_name;
+            const char* proto_name;
+        };
+        static const SpiProtoMap kSpiMap[] = {
+            {"NVMTLDevice", "MTLDeviceSPI"},
+            {"NVMTLCommandQueue", "MTLCommandQueueSPI"},
+            {"NVMTLCommandBuffer", "MTLCommandBufferSPI"},
+            {"NVMTLTexture", "MTLTextureSPI"},
+            {"NVMTLBuffer", "MTLBufferSPI"},
+            {"NVMTLLibrary", "MTLLibrarySPI"},
+            {"NVMTLFunction", "MTLFunctionSPI"},
+            {"NVMTLRenderPipelineState", "MTLRenderPipelineStateSPI"},
+            {"NVMTLComputePipelineState", "MTLComputePipelineStateSPI"},
+            {"NVMTLRenderCommandEncoder", "MTLRenderCommandEncoderSPI"},
+            {"NVMTLParallelRenderCommandEncoder", "MTLParallelRenderCommandEncoderSPI"},
+            {"NVMTLComputeCommandEncoder", "MTLComputeCommandEncoderSPI"},
+            {"NVMTLBlitCommandEncoder", "MTLBlitCommandEncoderSPI"},
+            {"NVMTLResourceStateCommandEncoder", "MTLResourceStateCommandEncoderSPI"},
+            {"NVMTLAccelerationStructureCommandEncoder", "MTLAccelerationStructureCommandEncoderSPI"},
+            {"NVMTLEvent", "MTLEventSPI"},
+            {"NVMTLSharedEvent", "MTLSharedEventSPI"},
+            {"NVMTLHeap", "MTLHeapSPI"},
+            {"NVMTLSamplerState", "MTLSamplerStateSPI"},
+            {"NVMTLDepthStencilState", "MTLDepthStencilStateSPI"},
+            {"NVMTLFence", "MTLFenceSPI"},
+            {"NVMTLResidencySet", "MTLResidencySetSPI"},
+            {"NVMTLIndirectCommandBuffer", "MTLIndirectCommandBufferSPI"},
+            {"NVMTLArgumentEncoder", "MTLArgumentEncoderSPI"},
+        };
+        for (size_t i = 0; i < sizeof(kSpiMap) / sizeof(kSpiMap[0]); ++i) {
+            Class c = objc_lookUpClass(kSpiMap[i].cls_name);
+            Protocol* p = objc_getProtocol(kSpiMap[i].proto_name);
+            if (c && p && !class_conformsToProtocol(c, p)) {
+                class_addProtocol(c, p);
+            }
+        }
+
         // Safe SPI fallbacks on NSObject via class_addMethod (never overrides subclasses).
         Class nsObjCls = [NSObject class];
         class_addMethod(nsObjCls, @selector(bitcodeData),
