@@ -1921,6 +1921,13 @@ bool za_vk_create_image(ZaDeviceState* dev, const VkImageCreateInfo* ci, uint32_
     out->current_layout = ci->initialLayout;
     out->owns_vk_image = false;
 
+    // Guard against formats that panic inside NVK/NIL nil_format() instead of returning a Vulkan error.
+    if (ci->format == VK_FORMAT_UNDEFINED ||
+        ci->format == VK_FORMAT_R8G8_SRGB ||
+        ci->format == VK_FORMAT_R4G4B4A4_UNORM_PACK16) {
+        return false;
+    }
+
     if (eng->headless_fallback || !eng->vulkan_ready) {
         const uint32_t bpp = za_vk_format_bytes_per_pixel(ci->format);
         const uint64_t w = ci->extent.width > 0 ? ci->extent.width : 1u;

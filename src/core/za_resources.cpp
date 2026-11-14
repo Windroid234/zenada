@@ -502,6 +502,16 @@ ZaTextureState* za_texture_create(ZaDeviceState* dev,
     const uint32_t eff_arr = array_len ? array_len : 1u;
 
     const VkFormat vk_fmt = za_mtl_to_vk_format(pixel_format);
+    if (vk_fmt == VK_FORMAT_UNDEFINED ||
+        vk_fmt == VK_FORMAT_R8G8_SRGB ||
+        vk_fmt == VK_FORMAT_R4G4B4A4_UNORM_PACK16) {
+        if (dev->tex_slab.owns(tex)) {
+            dev->tex_slab.free_ptr(tex);
+        } else {
+            za_delete(tex);
+        }
+        return nullptr;
+    }
     uint32_t bpp = za_vk_format_bytes_per_pixel(vk_fmt);
     if (bpp == 0) bpp = 4u;
 
@@ -842,13 +852,26 @@ ZaTextureState* za_texture_create_from_buffer(ZaBufferState* buf,
     tex->buffer_offset = offset;
     tex->buffer_bytes_per_row = bytes_per_row;
 
-    // If buffer already contains CPU-written pixels, sync initial contents to the backing image.
+    // If buffer already contains CPU-written pixels, sync initial contents to the GPU image
+    // (never write back to buf->contents, which may be a read-only NoCopy mapping).
     if (buf->contents && bytes_per_row > 0 && h > 0) {
-        const uint64_t needed = offset + bytes_per_row * h;
+        uint32_t bc_blk = 0;
+        const bool is_bc = is_bc_vk_format(tex->vk_format, &bc_blk);
+        uint32_t bpp = za_vk_format_bytes_per_pixel(tex->vk_format);
+        if (bpp == 0) bpp = 4u;
+        const uint32_t eff_w = w ? w : 1u;
+        const uint32_t rows = is_bc ? ((h + 3u) / 4u) : h;
+        const uint64_t min_row_bytes = tex->is_yuv422
+                                           ? (static_cast<uint64_t>(eff_w) * 2u)
+                                           : (is_bc ? (static_cast<uint64_t>((eff_w + 3u) / 4u) * bc_blk)
+                                                    : (static_cast<uint64_t>(eff_w) * bpp));
+        const uint64_t needed = (rows > 0)
+                                    ? (offset + bytes_per_row * (rows - 1u) + min_row_bytes)
+                                    : offset;
         if (needed <= buf->length) {
-            za_texture_replace_region(tex, 0, 0, 0, w ? w : 1u, h, 1u, 0, 0,
+            za_texture_replace_region(tex, 0, 0, 0, eff_w, h, 1u, 0, 0,
                                       static_cast<const uint8_t*>(buf->contents) + offset,
-                                      bytes_per_row, bytes_per_row * h);
+                                      bytes_per_row, bytes_per_row * rows);
         }
     }
     return tex;
@@ -953,14 +976,23 @@ void za_texture_replace_region(ZaTextureState* tex,
     const uint64_t eff_src_bpi = bytes_per_image ? bytes_per_image : (eff_src_bpr * copy_rows);
     const uint8_t* src_u8 = static_cast<const uint8_t*>(bytes);
 
-    // 1. Update backing buffer CPU pointer if buffer-backed.
+    // 1. Update backing buffer CPU pointer if buffer-backed (skip self-copy / read-only NoCopy alias).
     if (tex->backing_buffer && tex->backing_buffer->contents && !tex->is_yuv422) {
         const uint64_t dst_bpr = tex->buffer_bytes_per_row ? tex->buffer_bytes_per_row : eff_src_bpr;
-        uint8_t* dst_base = static_cast<uint8_t*>(tex->backing_buffer->contents) +
-                            tex->buffer_offset + y * dst_bpr + static_cast<uint64_t>(x) * bpp;
-        copy_strided_3d(dst_base, dst_bpr, dst_bpr * tex->height,
-                        src_u8, eff_src_bpr, eff_src_bpi,
-                        src_row_bytes, copy_rows, d);
+        const uint64_t dst_y = is_bc ? (y / 4u) : y;
+        const uint64_t dst_x_bytes = is_bc ? (static_cast<uint64_t>(x / 4u) * bc_block_bytes)
+                                           : (static_cast<uint64_t>(x) * bpp);
+        uint8_t* buf_u8 = static_cast<uint8_t*>(tex->backing_buffer->contents);
+        uint8_t* dst_base = buf_u8 + tex->buffer_offset + dst_y * dst_bpr + dst_x_bytes;
+        const uint64_t dst_rel = static_cast<uint64_t>(dst_base - buf_u8);
+        const uint64_t need_end = (copy_rows > 0)
+                                      ? (dst_rel + dst_bpr * (copy_rows - 1u) + src_row_bytes)
+                                      : dst_rel;
+        if (dst_base != src_u8 && !tex->backing_buffer->no_copy && need_end <= tex->backing_buffer->length) {
+            copy_strided_3d(dst_base, dst_bpr, dst_bpr * tex->height,
+                            src_u8, eff_src_bpr, eff_src_bpi,
+                            src_row_bytes, copy_rows, d);
+        }
     }
 
     // 2. Update IOSurface CPU backing if IOSurface-backed.

@@ -2994,15 +2994,6 @@ API_AVAILABLE(macos(26.0))
         case MTLGPUFamilyCommon3:
         case MTLGPUFamilyMac1:
         case MTLGPUFamilyMac2:
-        case MTLGPUFamilyApple1:
-        case MTLGPUFamilyApple2:
-        case MTLGPUFamilyApple3:
-        case MTLGPUFamilyApple4:
-        case MTLGPUFamilyApple5:
-        case MTLGPUFamilyApple6:
-        case MTLGPUFamilyApple7:
-        case MTLGPUFamilyApple8:
-        case MTLGPUFamilyApple9:
         case MTLGPUFamilyMetal3:
             return YES;
         case 5002: // MTLGPUFamilyMetal4
