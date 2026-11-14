@@ -10,6 +10,7 @@
 #import <Metal/Metal.h>
 #import <dispatch/dispatch.h>
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 #include <atomic>
 #include <cstdint>
@@ -81,18 +82,19 @@ static bool test_01_device_identity(id<MTLDevice> dev, zenada::ZaDeviceState* za
 
     Class ioaccelCls = NSClassFromString(@"MTLIOAccelDevice");
     size_t ioaccelSz = ioaccelCls ? class_getInstanceSize(ioaccelCls) : 0;
-    uint32_t limits17 = 0;
-    if (ioaccelSz >= 256) {
-        uint32_t** slot = reinterpret_cast<uint32_t**>(
-            reinterpret_cast<uint8_t*>((__bridge void*)dev) + 0xF8);
-        CHECK(*slot != nullptr, "offset 0xF8 limits pointer is null");
-        limits17 = (*slot)[17];
-        CHECK(limits17 >= 16, "limits[17] expected >= 16, got %u", limits17);
-    }
+    NSUInteger maxW2D = ((NSUInteger(*)(id, SEL))objc_msgSend)(dev, sel_registerName("maxTextureWidth2D"));
+    NSUInteger maxH2D = ((NSUInteger(*)(id, SEL))objc_msgSend)(dev, sel_registerName("maxTextureHeight2D"));
+    NSUInteger maxColor = ((NSUInteger(*)(id, SEL))objc_msgSend)(dev, sel_registerName("maxColorAttachments"));
+    NSUInteger maxVAttr = ((NSUInteger(*)(id, SEL))objc_msgSend)(dev, sel_registerName("maxVertexAttributes"));
+    CHECK(maxW2D >= 16384 && maxH2D >= 16384, "maxTexture2D expected >=16384, got %lux%lu",
+          (unsigned long)maxW2D, (unsigned long)maxH2D);
+    CHECK(maxColor >= 8, "maxColorAttachments expected >= 8, got %lu", (unsigned long)maxColor);
+    CHECK(maxVAttr >= 16, "maxVertexAttributes expected >= 16, got %lu", (unsigned long)maxVAttr);
 
-    std::printf("  Info: name='%s' vram=%llu SMs=%u threads=%u ioaccelSz=%zu limits[17]=%u headless=%s\n",
+    std::printf("  Info: name='%s' vram=%llu SMs=%u threads=%u ioaccelSz=%zu max2D=%lux%lu maxColor=%lu maxVAttr=%lu headless=%s\n",
                 name.UTF8String, (unsigned long long)vram, zaDev->sm_count,
-                (unsigned)ZA_CPU_THREADS, ioaccelSz, limits17,
+                (unsigned)ZA_CPU_THREADS, ioaccelSz, (unsigned long)maxW2D, (unsigned long)maxH2D,
+                (unsigned long)maxColor, (unsigned long)maxVAttr,
                 zaDev->vk_engine.headless_fallback ? "true" : "false");
     return true;
 }

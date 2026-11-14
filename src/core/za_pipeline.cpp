@@ -1108,9 +1108,55 @@ void za_translate_destroy(ZaDeviceState* dev) {
     memset(&dev->translate, 0, sizeof(dev->translate));
 }
 
+static inline uint32_t za_read_u32_be(const uint8_t* p) noexcept {
+    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) |
+           (uint32_t(p[2]) << 8)  | uint32_t(p[3]);
+}
+
+static inline uint64_t za_read_u64_be(const uint8_t* p) noexcept {
+    return (uint64_t(za_read_u32_be(p)) << 32) | uint64_t(za_read_u32_be(p + 4));
+}
+
+// Unwrap Mach-O universal fat binary (0xCAFEBABE / 0xCAFEBABF) containing an MTLB / AIR slice
+static bool unwrap_fat_metallib_slice(const uint8_t* b, size_t len,
+                                      const uint8_t** out_ptr, size_t* out_len) noexcept {
+    if (!b || len < 8 || !out_ptr || !out_len) return false;
+    *out_ptr = b;
+    *out_len = len;
+    if (b[0] != 0xCAu || b[1] != 0xFEu || b[2] != 0xBAu || (b[3] != 0xBEu && b[3] != 0xBFu)) {
+        return true;
+    }
+    const bool is64 = (b[3] == 0xBFu);
+    const uint32_t nfat = za_read_u32_be(b + 4);
+    if (nfat == 0u || nfat > 256u) return false;
+    const size_t stride = is64 ? 32u : 20u;
+    if (8u + size_t(nfat) * stride > len) return false;
+
+    for (uint32_t i = 0; i < nfat; ++i) {
+        const uint8_t* ent = b + 8u + size_t(i) * stride;
+        const uint64_t foff = is64 ? za_read_u64_be(ent + 8) : za_read_u32_be(ent + 8);
+        const uint64_t fsz  = is64 ? za_read_u64_be(ent + 16) : za_read_u32_be(ent + 12);
+        if (foff > len || fsz < 4u || fsz > len - foff) continue;
+        const uint8_t* sl = b + foff;
+        if ((sl[0] == 'M' && sl[1] == 'T' && sl[2] == 'L' && sl[3] == 'B') ||
+            read_u32_le(sl) == ZA_BC_WRAPPER_MAGIC ||
+            is_raw_bc_magic(sl, static_cast<size_t>(fsz))) {
+            *out_ptr = sl;
+            *out_len = static_cast<size_t>(fsz);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool za_validate_air_bitcode(const void* data, size_t len) {
     if (!data || len < 4) return false;
     const uint8_t* b = static_cast<const uint8_t*>(data);
+    const uint8_t* slice = nullptr;
+    size_t slice_len = 0;
+    if (!unwrap_fat_metallib_slice(b, len, &slice, &slice_len)) return false;
+    b = slice;
+    len = slice_len;
 
     // 1. Apple .metallib ('MTLB') container
     if (b[0] == 'M' && b[1] == 'T' && b[2] == 'L' && b[3] == 'B') {
@@ -1144,17 +1190,20 @@ ZaLibraryState* za_library_create_from_data(ZaDeviceState* dev, const void* data
         set_err(err_buf, err_len, "null device");
         return nullptr;
     }
-    if (!za_validate_air_bitcode(data, len)) {
+    const uint8_t* slice = static_cast<const uint8_t*>(data);
+    size_t slice_len = len;
+    if (!unwrap_fat_metallib_slice(slice, len, &slice, &slice_len) ||
+        !za_validate_air_bitcode(slice, slice_len)) {
         set_err(err_buf, err_len, "invalid or corrupt metallib / AIR bitcode payload");
         return nullptr;
     }
 
-    uint8_t* raw_copy = static_cast<uint8_t*>(za_alloc_aligned(len, ZA_CACHE_LINE));
+    uint8_t* raw_copy = static_cast<uint8_t*>(za_alloc_aligned(slice_len, ZA_CACHE_LINE));
     if (!raw_copy) {
         set_err(err_buf, err_len, "out of host memory allocating library data");
         return nullptr;
     }
-    memcpy(raw_copy, data, len);
+    memcpy(raw_copy, slice, slice_len);
 
     void* mem = za_zalloc_aligned(sizeof(ZaLibraryState), alignof(ZaLibraryState));
     if (!mem) {
@@ -1166,8 +1215,8 @@ ZaLibraryState* za_library_create_from_data(ZaDeviceState* dev, const void* data
     ZaLibraryState* lib = ::new (mem) ZaLibraryState();
     lib->dev = dev;
     lib->raw_data = raw_copy;
-    lib->raw_len = len;
-    lib->is_metallib = (len >= 0x20 && memcmp(raw_copy, "MTLB", 4) == 0);
+    lib->raw_len = slice_len;
+    lib->is_metallib = (slice_len >= 0x20 && memcmp(raw_copy, "MTLB", 4) == 0);
     if (lib->is_metallib) {
         lib->library_type = (raw_copy[0x0A] == 2u) ? 1u : 0u;
     } else {
@@ -1176,7 +1225,7 @@ ZaLibraryState* za_library_create_from_data(ZaDeviceState* dev, const void* data
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    CC_SHA256(raw_copy, static_cast<CC_LONG>(len), lib->sha256);
+    CC_SHA256(raw_copy, static_cast<CC_LONG>(slice_len), lib->sha256);
 #pragma clang diagnostic pop
 
     return lib;

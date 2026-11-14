@@ -270,6 +270,10 @@ static uint64_t za_extract_resource_id(id obj) {
     os_unfair_lock _spiLock;
     BOOL _profilingEnabled;
     BOOL _sharedIndirectionTable;
+    unsigned long long _protectionOptions;
+    id _privateData;
+    NSUInteger _privateDataOffset;
+    id _privateLoggingBuffer;
 }
 
 - (instancetype)initWithQueue:(NVMTLCommandQueue *)queue state:(ZaCommandBufferState *)state {
@@ -748,6 +752,35 @@ static uint64_t za_extract_resource_id(id obj) {
     os_unfair_lock_unlock(&_spiLock);
     return d;
 }
+- (unsigned long long)protectionOptions { return _protectionOptions; }
+- (void)setProtectionOptions:(unsigned long long)options { _protectionOptions = options; }
+- (unsigned long long)globalTraceObjectID { return (uint64_t)(uintptr_t)_state; }
+- (void)commitAndHold { [self commit]; }
+- (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)dispatchType substreamCount:(uint32_t)substreamCount {
+    (void)substreamCount;
+    return [self computeCommandEncoderWithDispatchType:dispatchType];
+}
+- (void)encodeSignalEventScheduled:(id<MTLEvent>)event value:(uint64_t)value {
+    [self encodeSignalEvent:event value:value];
+}
+- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value timeout:(uint32_t)timeout {
+    (void)timeout;
+    [self encodeWaitForEvent:event value:value];
+}
+- (id)privateData { return _privateData; }
+- (void)setPrivateData:(id)data { _privateData = data; }
+- (NSUInteger)privateDataOffset { return _privateDataOffset; }
+- (void)setPrivateDataOffset:(NSUInteger)off { _privateDataOffset = off; }
+- (id)privateLoggingBuffer { return _privateLoggingBuffer; }
+- (void)setPrivateLoggingBuffer:(id)buf { _privateLoggingBuffer = buf; }
+- (NSUInteger)getListIndex { return 0; }
+- (void)configWithCommandBufferDescriptor:(MTLCommandBufferDescriptor*)desc { (void)desc; }
+- (void)dropResourceGroups:(const id __unsafe_unretained [])groups count:(NSUInteger)count { (void)groups; (void)count; }
+- (void)setResourceGroups:(const id __unsafe_unretained [])groups count:(NSUInteger)count { (void)groups; (void)count; }
+- (void)encodeCacheHintTag:(NSUInteger)tag resourceGroups:(const id __unsafe_unretained [])groups count:(NSUInteger)count { (void)tag; (void)groups; (void)count; }
+- (void)encodeCacheHintFinalize:(NSUInteger)tag resourceGroups:(const id __unsafe_unretained [])groups count:(NSUInteger)count { (void)tag; (void)groups; (void)count; }
+- (id)debugCommandEncoder { return nil; }
+- (id)videoCommandEncoder { return nil; }
 
 @end
 
@@ -1008,6 +1041,11 @@ static uint64_t za_extract_resource_id(id obj) {
 - (int)responsibleProcess { return _responsiblePid; }
 - (void)setResponsibleProcess:(int)pid { _responsiblePid = pid; }
 - (MTLResourceOptions)unfilteredResourceOptions { return _state ? (MTLResourceOptions)_state->resource_options : 0; }
+- (NSUInteger)resourceIndex { return 0; }
+- (uint64_t)parentGPUAddress { return 0; }
+- (void)setParentGPUAddress:(uint64_t)addr { (void)addr; }
+- (uint64_t)parentGPUSize { return 0; }
+- (void)setParentGPUSize:(uint64_t)sz { (void)sz; }
 
 @end
 
@@ -1506,6 +1544,12 @@ static uint64_t za_extract_resource_id(id obj) {
 - (int)responsibleProcess { return _responsiblePid; }
 - (void)setResponsibleProcess:(int)pid { _responsiblePid = pid; }
 - (MTLResourceOptions)unfilteredResourceOptions { return _state ? (MTLResourceOptions)_state->resource_options : 0; }
+- (uint64_t)uniqueIdentifier { return (uint64_t)(uintptr_t)_state; }
+- (BOOL)canGenerateMipmapLevels { return NO; }
+- (void)generateMipmapLevel:(NSUInteger)level slice:(NSUInteger)slice { (void)level; (void)slice; }
+- (uint64_t)gpuAddress { return _state ? _state->gpu_resource_id : 0; }
+- (NSUInteger)resourceIndex { return 0; }
+- (NSInteger)writeAccessPattern { return 0; }
 
 @end
 
@@ -1725,6 +1769,8 @@ static uint64_t za_extract_resource_id(id obj) {
     return [self newAccelerationStructureWithSize:size];
 }
 - (MTLResourceOptions)unfilteredResourceOptions { return _state ? (MTLResourceOptions)_state->resource_options : 0; }
+- (uint64_t)gpuAddress { return 0; }
+- (NSUInteger)protectionOptions { return 0; }
 
 @end
 

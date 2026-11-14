@@ -22,28 +22,12 @@
 
 namespace {
 
-// 320-byte static limits block installed at MTLIOAccelDevice + 0xF8 if NULL/0.
-// Index 17 = maxVertexAttributes = 31.
-alignas(64) uint32_t g_nvmtl_limits_block[80] = {};
 dispatch_once_t g_nvmtl_load_once = 0;
 
 const void* const kSharedTexIOSurfaceAssocKey = &kSharedTexIOSurfaceAssocKey;
 
 IMP g_orig_shared_tex_init_with_iosurface = nullptr;
 IMP g_orig_shared_tex_iosurface = nullptr;
-
-static void init_limits_block() noexcept {
-    if (g_nvmtl_limits_block[17] == 0) {
-        g_nvmtl_limits_block[0] = 320u;
-        g_nvmtl_limits_block[1] = 16384u;
-        g_nvmtl_limits_block[16] = 31u;
-        g_nvmtl_limits_block[17] = 31u;
-        g_nvmtl_limits_block[18] = 31u;
-        g_nvmtl_limits_block[19] = 128u;
-        g_nvmtl_limits_block[20] = 16u;
-        g_nvmtl_limits_block[21] = 1024u;
-    }
-}
 
 static NSError* make_nvmtl_error(NSString* desc, NSInteger code) {
     NSString* msg = desc ? desc : @"ZenAda Metal driver error";
@@ -323,6 +307,10 @@ API_AVAILABLE(macos(14.0), ios(17.0))
     (void)zone;
     return [[NVMTLArchitecture alloc] initWithName:_archName];
 }
+- (int)cpuType { return 0; }
+- (int)cpuSubtype { return 0; }
+- (uint32_t)subType { return 0; }
+- (NSString*)revision { return @""; }
 @end
 
 // ============================================================================
@@ -2812,12 +2800,12 @@ API_AVAILABLE(macos(26.0))
     BOOL _maximizeConcurrentCompilation;
     NSArray<id<MTLCounterSet>>* _counterSets;
     MTLArchitecture* _architecture;
+    id _targetArch;
     NSString* _deviceName;
 }
 
 + (void)load {
     dispatch_once(&g_nvmtl_load_once, ^{
-        init_limits_block();
 
         // Register Metal public + SPI protocol conformance required by MTLAddDevice and SPI callers.
         struct SpiProtoMap {
@@ -2894,8 +2882,6 @@ API_AVAILABLE(macos(26.0))
 }
 
 - (nullable instancetype)initWithAcceleratorPort:(mach_port_t)port {
-    init_limits_block();
-
     if (port != MACH_PORT_NULL &&
         [MTLIOAccelDevice instancesRespondToSelector:@selector(initWithAcceleratorPort:)]) {
         self = [super initWithAcceleratorPort:port];
@@ -2908,18 +2894,11 @@ API_AVAILABLE(macos(26.0))
     }
     if (!self) return nil;
 
-    // Populate MTLIOAccelDevice private limits block at offset 0xF8 (248) with limits[17] = 31
-    // only when superclass instance size safely covers offset 0xF8 + sizeof(void*).
-    size_t ioaccelSz = class_getInstanceSize([MTLIOAccelDevice class]);
-    if (ioaccelSz >= 256) {
-        uint32_t** limitsSlot = reinterpret_cast<uint32_t**>(
-            reinterpret_cast<uint8_t*>((__bridge void*)self) + 0xF8);
-        if (*limitsSlot == nullptr) {
-            *limitsSlot = g_nvmtl_limits_block;
-        }
-        if ((*limitsSlot)[17] == 0) {
-            (*limitsSlot)[17] = 31u;
-        }
+    // Ensure _MTLDevice inline _limits (+0x008) is populated cleanly via featureProfile (10002 = Mac2)
+    // for both hardware-port and fallback init paths (do not overwrite +0xF8 inside _limits).
+    SEL initLimitsSel = sel_registerName("initLimits");
+    if ([self respondsToSelector:initLimitsSel]) {
+        reinterpret_cast<void (*)(id, SEL)>(objc_msgSend)(self, initLimitsSel);
     }
 
     uint64_t regID = 0;
@@ -2992,10 +2971,19 @@ API_AVAILABLE(macos(26.0))
 }
 
 - (id)targetDeviceArchitecture {
-    return [self architecture];
+    os_unfair_lock_lock(&_lock);
+    if (!_targetArch) {
+        Class tdaCls = NSClassFromString(@"MTLTargetDeviceArchitecture");
+        if (tdaCls) {
+            _targetArch = [[tdaCls alloc] init];
+        }
+    }
+    id ret = _targetArch;
+    os_unfair_lock_unlock(&_lock);
+    return ret ? ret : [self architecture];
 }
 
-- (NSUInteger)featureProfile { return 0; }
+- (NSUInteger)featureProfile { return 10002; }
 
 - (BOOL)supportsFamily:(MTLGPUFamily)gpuFamily {
 #pragma clang diagnostic push
@@ -3649,7 +3637,7 @@ API_AVAILABLE(macos(26.0))
         if (error) *error = make_nvmtl_error(@"Nil filepath", 52);
         return nil;
     }
-    NSData* data = [NSData dataWithContentsOfFile:filepath options:0 error:error];
+    NSData* data = [NSData dataWithContentsOfFile:filepath options:NSDataReadingMappedIfSafe error:error];
     if (!data) return nil;
     char err_buf[512] = {};
     zenada::ZaLibraryState* st = zenada::za_library_create_from_data(
@@ -3668,7 +3656,7 @@ API_AVAILABLE(macos(26.0))
         if (error) *error = make_nvmtl_error(@"Nil URL", 54);
         return nil;
     }
-    NSData* data = [NSData dataWithContentsOfURL:url options:0 error:error];
+    NSData* data = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedIfSafe error:error];
     if (!data) return nil;
     char err_buf[512] = {};
     zenada::ZaLibraryState* st = zenada::za_library_create_from_data(
