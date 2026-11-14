@@ -1,0 +1,5 @@
+.DS_Store
+build/obj/
+build/stage/
+*.o
+*.dSYM/
