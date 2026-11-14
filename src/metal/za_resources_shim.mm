@@ -126,6 +126,13 @@ static uint64_t za_extract_resource_id(id obj) {
     NVMTLDevice* _device;
     ZaCommandQueueState* _state;
     NSString* _label;
+    dispatch_queue_t _completionQueue;
+    dispatch_queue_t _commitQueue;
+    dispatch_queue_t _submissionQueue;
+    int32_t _backgroundTrackingPID;
+    BOOL _executionEnabled;
+    BOOL _profilingEnabled;
+    BOOL _skipRender;
 }
 
 - (instancetype)initWithDevice:(NVMTLDevice *)device state:(ZaCommandQueueState *)state {
@@ -133,6 +140,7 @@ static uint64_t za_extract_resource_id(id obj) {
     if (self) {
         _device = ZA_OBJC_RETAIN(device);
         _state = state;
+        _executionEnabled = YES;
     }
     return self;
 }
@@ -212,6 +220,39 @@ static uint64_t za_extract_resource_id(id obj) {
     (void)count;
 }
 
+- (void)finish {
+    if (_state && _state->dev && !_state->dev->vk_engine.headless_fallback &&
+        _state->dev->vk_engine.vulkan_ready && _state->dev->vk_engine.vk.vkQueueWaitIdle &&
+        _state->dev->vk_engine.gfx_queue) {
+        _state->dev->vk_engine.vk.vkQueueWaitIdle(_state->dev->vk_engine.gfx_queue);
+    }
+}
+
+- (dispatch_queue_t)completionQueue { return _completionQueue; }
+- (void)setCompletionQueue:(dispatch_queue_t)queue { _completionQueue = queue; }
+- (dispatch_queue_t)commitQueue { return _commitQueue; }
+- (void)setSubmissionQueue:(dispatch_queue_t)queue { _submissionQueue = queue; }
+- (BOOL)setGPUPriority:(NSUInteger)priority { if (_state) _state->gpu_priority = (uint32_t)priority; return YES; }
+- (BOOL)setGPUPriority:(NSUInteger)priority offset:(uint16_t)offset { (void)offset; return [self setGPUPriority:priority]; }
+- (NSUInteger)getGPUPriority { return _state ? _state->gpu_priority : 1u; }
+- (BOOL)setBackgroundGPUPriority:(NSUInteger)priority { if (_state) _state->bg_gpu_priority = (uint32_t)priority; return YES; }
+- (BOOL)setBackgroundGPUPriority:(NSUInteger)priority offset:(uint16_t)offset { (void)offset; return [self setBackgroundGPUPriority:priority]; }
+- (NSUInteger)getBackgroundGPUPriority { return _state ? _state->bg_gpu_priority : 0u; }
+- (BOOL)disableCrossQueueHazardTracking { return NO; }
+- (int32_t)backgroundTrackingPID { return _backgroundTrackingPID; }
+- (void)setBackgroundTrackingPID:(int32_t)pid { _backgroundTrackingPID = pid; }
+- (BOOL)commitSynchronously { return NO; }
+- (BOOL)commitsWithQoS { return NO; }
+- (BOOL)executionEnabled { return _executionEnabled; }
+- (void)setExecutionEnabled:(BOOL)enabled { _executionEnabled = enabled; }
+- (BOOL)isOpenGLQueue { return NO; }
+- (BOOL)isProfilingEnabled { return _profilingEnabled; }
+- (void)setProfilingEnabled:(BOOL)enabled { _profilingEnabled = enabled; }
+- (NSUInteger)maxCommandBufferCount { return _state ? _state->max_command_buffers : 64u; }
+- (NSUInteger)qosLevel { return 0; }
+- (BOOL)skipRender { return _skipRender; }
+- (void)setSkipRender:(BOOL)skip { _skipRender = skip; }
+
 @end
 
 // ============================================================================
@@ -224,6 +265,11 @@ static uint64_t za_extract_resource_id(id obj) {
     NSString* _label;
     NSError* _error;
     NSMutableArray* _retainedRefs;
+    NSMutableDictionary* _userDictionary;
+    id<MTLLogContainer> _logs;
+    os_unfair_lock _spiLock;
+    BOOL _profilingEnabled;
+    BOOL _sharedIndirectionTable;
 }
 
 - (instancetype)initWithQueue:(NVMTLCommandQueue *)queue state:(ZaCommandBufferState *)state {
@@ -231,6 +277,7 @@ static uint64_t za_extract_resource_id(id obj) {
     if (self) {
         _queue = ZA_OBJC_RETAIN(queue);
         _state = state;
+        _spiLock = OS_UNFAIR_LOCK_INIT;
     }
     return self;
 }
@@ -646,6 +693,62 @@ static uint64_t za_extract_resource_id(id obj) {
     (void)count;
 }
 
+- (id)deadlineProfile { return nil; }
+- (void)__waitUntilCompletedAsync:(void (^)(id<MTLCommandBuffer>))handler {
+    [self addCompletedHandler:^(id<MTLCommandBuffer> cb) {
+        if (handler) handler(cb);
+    }];
+}
+- (void)__waitUntilScheduledAsync:(void (^)(id<MTLCommandBuffer>))handler {
+    [self addScheduledHandler:^(id<MTLCommandBuffer> cb) {
+        if (handler) handler(cb);
+    }];
+}
+- (void)addPurgedHeap:(id<MTLHeap>)heap { (void)heap; }
+- (void)addPurgedResource:(id<MTLResource>)resource { (void)resource; }
+- (BOOL)commitAndWaitUntilSubmitted {
+    [self commit];
+    return YES;
+}
+- (BOOL)commitAndWaitUntilSubmittedWithDeadline:(uint64_t)deadline {
+    (void)deadline;
+    return [self commitAndWaitUntilSubmitted];
+}
+- (void)commitWithDeadline:(uint64_t)deadline {
+    (void)deadline;
+    [self commit];
+}
+- (void)encodeConditionalAbortEvent:(id<MTLEvent>)event { (void)event; }
+- (void)encodeDashboardFinalizeForResourceGroup:(id)group dashboard:(uint64_t)dashboard value:(uint64_t)value forIndex:(uint64_t)index {
+    (void)group; (void)dashboard; (void)value; (void)index;
+}
+- (void)encodeDashboardFinalizeForResourceGroup:(id)group dashboard:(uint64_t)dashboard values:(const uint64_t*)values indices:(const uint64_t*)indices count:(NSUInteger)count {
+    (void)group; (void)dashboard; (void)values; (void)indices; (void)count;
+}
+- (void)encodeDashboardTagForResourceGroup:(id)group { (void)group; }
+- (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value agentMask:(uint64_t)agentMask {
+    (void)agentMask;
+    [self encodeSignalEvent:event value:value];
+}
+- (BOOL)isProfilingEnabled { return _profilingEnabled; }
+- (void)setProfilingEnabled:(BOOL)enabled { _profilingEnabled = enabled; }
+- (NSDictionary*)profilingResults { return @{}; }
+- (void)presentDrawable:(id<MTLDrawable>)drawable options:(NSDictionary*)options {
+    (void)options;
+    [self presentDrawable:drawable];
+}
+- (void)setLogs:(id<MTLLogContainer>)logs { _logs = logs; }
+- (void)setResponsibleTaskIDs:(const uint32_t*)taskIDs count:(uint32_t)count { (void)taskIDs; (void)count; }
+- (BOOL)sharedIndirectionTable { return _sharedIndirectionTable; }
+- (void)setSharedIndirectionTable:(BOOL)val { _sharedIndirectionTable = val; }
+- (NSMutableDictionary*)userDictionary {
+    os_unfair_lock_lock(&_spiLock);
+    if (!_userDictionary) _userDictionary = [[NSMutableDictionary alloc] init];
+    NSMutableDictionary* d = _userDictionary;
+    os_unfair_lock_unlock(&_spiLock);
+    return d;
+}
+
 @end
 
 // ============================================================================
@@ -660,6 +763,7 @@ static uint64_t za_extract_resource_id(id obj) {
     void* _standinPtr;
     NSUInteger _standinLength;
     void (^_standinDealloc)(void*, NSUInteger);
+    int32_t _responsiblePid;
 }
 
 - (instancetype)initWithDevice:(NVMTLDevice *)device state:(ZaBufferState *)state {
@@ -883,6 +987,28 @@ static uint64_t za_extract_resource_id(id obj) {
     return MTLBufferSparseTierNone;
 }
 
+- (IOSurfaceRef)_aneIOSurface { return _state ? _state->iosurface : nullptr; }
+- (IOSurfaceRef)iosurface { return _state ? _state->iosurface : nullptr; }
+- (id<MTLTexture>)newLinearTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset bytesPerRow:(NSUInteger)bytesPerRow bytesPerImage:(NSUInteger)bytesPerImage {
+    (void)bytesPerImage;
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
+}
+- (id<MTLTexture>)newTiledTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset bytesPerRow:(NSUInteger)bytesPerRow {
+    return [self newTextureWithDescriptor:descriptor offset:offset bytesPerRow:bytesPerRow];
+}
+- (BOOL)isComplete { return YES; }
+- (BOOL)isWriteComplete { return YES; }
+- (void)waitUntilComplete {}
+- (uint64_t)allocationID { return (uint64_t)(uintptr_t)_state; }
+- (BOOL)doesAliasResource:(id<MTLResource>)resource { (void)resource; return NO; }
+- (BOOL)doesAliasAllResources:(const id<MTLResource> __unsafe_unretained [])resources count:(NSUInteger)count { (void)resources; (void)count; return NO; }
+- (BOOL)doesAliasAnyResources:(const id<MTLResource> __unsafe_unretained [])resources count:(NSUInteger)count { (void)resources; (void)count; return NO; }
+- (BOOL)isPurgeable { return _state && _state->purgeable_state != MTLPurgeableStateNonVolatile; }
+- (NSUInteger)protectionOptions { return 0; }
+- (int)responsibleProcess { return _responsiblePid; }
+- (void)setResponsibleProcess:(int)pid { _responsiblePid = pid; }
+- (MTLResourceOptions)unfilteredResourceOptions { return _state ? (MTLResourceOptions)_state->resource_options : 0; }
+
 @end
 
 // ============================================================================
@@ -985,6 +1111,7 @@ static uint64_t za_extract_resource_id(id obj) {
     id<MTLBuffer> _backingBuffer;
     id<MTLHeap> _heap;
     MTLTextureSwizzleChannels _swizzle;
+    int32_t _responsiblePid;
 }
 
 - (instancetype)initWithDevice:(NVMTLDevice *)device state:(ZaTextureState *)state {
@@ -1353,6 +1480,33 @@ static uint64_t za_extract_resource_id(id obj) {
     return nil;
 }
 
+- (NSUInteger)colorSpaceConversionMatrix { return 0; }
+- (NSInteger)compressionFeedback { return 0; }
+- (NSUInteger)compressionFootprint { return 0; }
+- (void)didModifyData {}
+- (uint64_t)gpuHandle { return _state ? _state->gpu_resource_id : (uint64_t)(uintptr_t)_state; }
+- (BOOL)isCompressed { return NO; }
+- (BOOL)isDrawable { return _state && _state->iosurface != nullptr; }
+- (NSUInteger)numFaces {
+    if (!_state) return 1;
+    return (_state->texture_type == MTLTextureTypeCube || _state->texture_type == MTLTextureTypeCubeArray) ? 6u : 1u;
+}
+- (NSUInteger)rotation { return 0; }
+- (NSUInteger)sparseSurfaceDefaultValue { return 0; }
+- (uint32_t)swizzleKey { return 0; }
+- (BOOL)isComplete { return YES; }
+- (BOOL)isWriteComplete { return YES; }
+- (void)waitUntilComplete {}
+- (uint64_t)allocationID { return (uint64_t)(uintptr_t)_state; }
+- (BOOL)doesAliasResource:(id<MTLResource>)resource { (void)resource; return NO; }
+- (BOOL)doesAliasAllResources:(const id<MTLResource> __unsafe_unretained [])resources count:(NSUInteger)count { (void)resources; (void)count; return NO; }
+- (BOOL)doesAliasAnyResources:(const id<MTLResource> __unsafe_unretained [])resources count:(NSUInteger)count { (void)resources; (void)count; return NO; }
+- (BOOL)isPurgeable { return _state && _state->purgeable_state != MTLPurgeableStateNonVolatile; }
+- (NSUInteger)protectionOptions { return 0; }
+- (int)responsibleProcess { return _responsiblePid; }
+- (void)setResponsibleProcess:(int)pid { _responsiblePid = pid; }
+- (MTLResourceOptions)unfilteredResourceOptions { return _state ? (MTLResourceOptions)_state->resource_options : 0; }
+
 @end
 
 // ============================================================================
@@ -1557,6 +1711,21 @@ static uint64_t za_extract_resource_id(id obj) {
     return [self newAccelerationStructureWithSize:4096 offset:offset];
 }
 
+- (NSString *)formattedDescription:(NSUInteger)depth {
+    (void)depth;
+    return [NSString stringWithFormat:@"<NVMTLHeap %p size=%llu>", self, (unsigned long long)(_state ? _state->size : 0ULL)];
+}
+- (NSUInteger)memoryPoolId { return 0; }
+- (id<MTLAccelerationStructure>)newAccelerationStructureWithSize:(NSUInteger)size offset:(NSUInteger)offset resourceIndex:(NSUInteger)resourceIndex {
+    (void)resourceIndex;
+    return [self newAccelerationStructureWithSize:size offset:offset];
+}
+- (id<MTLAccelerationStructure>)newAccelerationStructureWithSize:(NSUInteger)size resourceIndex:(NSUInteger)resourceIndex {
+    (void)resourceIndex;
+    return [self newAccelerationStructureWithSize:size];
+}
+- (MTLResourceOptions)unfilteredResourceOptions { return _state ? (MTLResourceOptions)_state->resource_options : 0; }
+
 @end
 
 // ============================================================================
@@ -1606,6 +1775,8 @@ static uint64_t za_extract_resource_id(id obj) {
 - (MTLResourceID)gpuResourceID {
     return za_make_resource_id(_state ? _state->gpu_resource_id : 0);
 }
+
+- (MTLPixelFormat)pixelFormat { return MTLPixelFormatInvalid; }
 
 @end
 
@@ -1668,6 +1839,9 @@ static uint64_t za_extract_resource_id(id obj) {
 - (MTLResourceID)gpuResourceID API_AVAILABLE(macos(26.0)) {
     return za_make_resource_id((uint64_t)(uintptr_t)_state);
 }
+
+- (uint64_t)uniqueIdentifier { return (uint64_t)(uintptr_t)_state; }
+- (NSUInteger)resourceIndex { return 0; }
 
 @end
 
@@ -1970,6 +2144,8 @@ struct ZaArgSlot {
         [self setDepthStencilState:(depthStencilStates ? depthStencilStates[i] : nil) atIndex:(range.location + i)];
     }
 }
+
+- (id)layout { return nil; }
 
 @end
 
@@ -2308,6 +2484,13 @@ threadsPerMeshThreadgroup:(MTLSize)threadsPerMeshThreadgroup {
     if (!_slots || commandIndex >= _maxCount) return nil;
     return ZA_OBJC_AUTORELEASE([[NVMTLIndirectCommand alloc] initWithSlot:&_slots[commandIndex]]);
 }
+
+- (uint64_t)uniqueIdentifier { return (uint64_t)(uintptr_t)_slots; }
+- (void)getHeader:(void**)header headerSize:(NSUInteger*)size {
+    if (header) *header = _slots;
+    if (size) *size = _slots ? (_maxCount * sizeof(ZaIndirectSlot)) : 0;
+}
+- (uint64_t)gpuHandle { return (uint64_t)(uintptr_t)_slots; }
 
 @end
 

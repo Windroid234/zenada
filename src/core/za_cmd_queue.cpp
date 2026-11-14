@@ -222,7 +222,9 @@ inline void reap_retired_for_device(ZaDeviceState* dev, bool force_wait) noexcep
         }
 
         if (wait_val > 0) {
-            za_vk_wait_timeline(dev, wait_val, 5000000000ULL);
+            if (!za_vk_wait_timeline(dev, wait_val, 5000000000ULL)) {
+                break;
+            }
             completed = za_vk_query_timeline(dev);
             continue;
         }

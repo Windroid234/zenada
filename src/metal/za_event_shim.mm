@@ -92,6 +92,7 @@ static void za_objc_shared_event_waiter_cb(void *ctx, uint64_t value) {
     zenada::ZaEventState *_state;
     NSString *_label;
     os_unfair_lock _labelLock;
+    BOOL _enableBarrier;
 }
 
 - (instancetype)initWithDevice:(NVMTLDevice *)device state:(zenada::ZaEventState *)state {
@@ -143,6 +144,18 @@ static void za_objc_shared_event_waiter_cb(void *ctx, uint64_t value) {
     if (_state) {
         _state->signaled_value.store(signaledValue, std::memory_order_release);
     }
+}
+
+- (BOOL)enableBarrier {
+    return _enableBarrier;
+}
+
+- (void)setEnableBarrier:(BOOL)enableBarrier {
+    _enableBarrier = enableBarrier;
+}
+
+- (BOOL)supportsRollback {
+    return NO;
 }
 
 @end
@@ -265,6 +278,14 @@ static inline uint64_t za_query_shared_event_value(zenada::ZaSharedEventState *s
 - (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)milliseconds {
     if (!_state) return NO;
     return zenada::za_shared_event_wait(_state, value, milliseconds) ? YES : NO;
+}
+
+- (id)IOSurfaceSharedEvent {
+    return nil;
+}
+
+- (BOOL)supportsRollback {
+    return NO;
 }
 
 @end

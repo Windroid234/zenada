@@ -992,6 +992,45 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
     (void)bitcodeType;
     return nil;
 }
+
+- (NSArray*)importedSymbols { return @[]; }
+- (NSArray*)relocations { return @[]; }
+- (void)setRelocations:(NSArray*)relocations { (void)relocations; }
+- (NSArray*)bindings { return @[]; }
+- (id)debugInstrumentationData { return nil; }
+- (NSString*)filePath { return nil; }
+- (id<MTLFunctionHandle>)functionHandle { return nil; }
+- (NSInteger)lineNumber { return 0; }
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)bufferIndex pipelineLibrary:(id)pipelineLibrary {
+    (void)pipelineLibrary;
+    return [self newArgumentEncoderWithBufferIndex:bufferIndex];
+}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)bufferIndex reflection:(MTLAutoreleasedArgument*)reflection binaryArchives:(NSArray*)archives {
+    (void)archives;
+    return [self newArgumentEncoderWithBufferIndex:bufferIndex reflection:reflection];
+}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferIndex:(NSUInteger)bufferIndex reflection:(MTLAutoreleasedArgument*)reflection pipelineLibrary:(id)pipelineLibrary {
+    (void)pipelineLibrary;
+    return [self newArgumentEncoderWithBufferIndex:bufferIndex reflection:reflection];
+}
+#pragma clang diagnostic pop
+- (id)reflectionWithOptions:(NSUInteger)options binaryArchives:(NSArray*)archives {
+    (void)archives;
+    return [self reflectionWithOptions:options];
+}
+- (void)reflectionWithOptions:(NSUInteger)options completionHandler:(void (^)(id))completionHandler {
+    id r = [self reflectionWithOptions:options];
+    if (completionHandler) completionHandler(r);
+}
+- (id)reflectionWithOptions:(NSUInteger)options pipelineLibrary:(id)pipelineLibrary {
+    (void)pipelineLibrary;
+    return [self reflectionWithOptions:options];
+}
+- (NSUInteger)renderTargetArrayIndexType { return 0; }
+- (NSString*)unpackedFilePath { return nil; }
+
 @end
 
 @implementation NVMTLLibrary {
@@ -1003,6 +1042,8 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
     NSString* _installName;
     id<MTLLibrary> _backingAppleLib;
     NSArray<NSString*>* _cachedFunctionNames;
+    NSString* _overrideTriple;
+    BOOL _shaderValidationEnabled;
 }
 
 - (instancetype)initWithDevice:(NVMTLDevice*)device
@@ -1085,6 +1126,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 - (nullable id<MTLFunction>)newFunctionWithName:(NSString*)name
                                  constantValues:(MTLFunctionConstantValues*)constantValues
                                           error:(NSError**)error {
+    if (error) *error = nil;
     if (!name || !_state || !_device) {
         if (error) *error = make_nvmtl_error(@"Invalid function name or library state", 1);
         return nil;
@@ -1127,6 +1169,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (nullable id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor*)descriptor
                                                 error:(NSError**)error {
+    if (error) *error = nil;
     if (!descriptor || !descriptor.name) {
         if (error) *error = make_nvmtl_error(@"MTLFunctionDescriptor missing name", 3);
         return nil;
@@ -1145,6 +1188,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (nullable id<MTLFunction>)newIntersectionFunctionWithDescriptor:(MTLIntersectionFunctionDescriptor*)descriptor
                                                             error:(NSError**)error {
+    if (error) *error = nil;
     if (!descriptor || !descriptor.name) {
         if (error) *error = make_nvmtl_error(@"MTLIntersectionFunctionDescriptor missing name", 4);
         return nil;
@@ -1169,6 +1213,54 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
     (void)functionName;
     return nil;
 }
+
+- (NSUUID*)libraryIdentifier { return [NSUUID UUID]; }
+- (nullable id<MTLFunction>)newFunctionWithDescriptor:(MTLFunctionDescriptor*)descriptor
+                                   destinationArchive:(id<MTLBinaryArchive>)destinationArchive
+                                                error:(NSError**)error {
+    if (error) *error = nil;
+    (void)destinationArchive;
+    return [self newFunctionWithDescriptor:descriptor error:error];
+}
+- (nullable id<MTLFunction>)newFunctionWithName:(NSString*)name
+                                 constantValues:(MTLFunctionConstantValues*)constantValues
+                                  functionCache:(id)functionCache
+                                          error:(NSError**)error {
+    if (error) *error = nil;
+    (void)functionCache;
+    return [self newFunctionWithName:name constantValues:constantValues error:error];
+}
+- (void)newFunctionWithName:(NSString*)name
+             constantValues:(MTLFunctionConstantValues*)constantValues
+            pipelineLibrary:(id)pipelineLibrary
+          completionHandler:(void (^)(id<MTLFunction> _Nullable, NSError* _Nullable))completionHandler {
+    (void)pipelineLibrary;
+    NSError* err = nil;
+    id<MTLFunction> fn = [self newFunctionWithName:name constantValues:constantValues error:&err];
+    if (completionHandler) completionHandler(fn, err);
+}
+- (nullable id<MTLFunction>)newFunctionWithName:(NSString*)name
+                                 constantValues:(MTLFunctionConstantValues*)constantValues
+                                pipelineLibrary:(id)pipelineLibrary
+                                          error:(NSError**)error {
+    if (error) *error = nil;
+    (void)pipelineLibrary;
+    return [self newFunctionWithName:name constantValues:constantValues error:error];
+}
+- (NSString*)overrideTriple { return _overrideTriple; }
+- (void)setOverrideTriple:(NSString*)triple { _overrideTriple = [triple copy]; }
+- (BOOL)serializeToURL:(NSURL*)url error:(NSError**)error {
+    if (error) *error = nil;
+    if (!url || !_state || !_state->raw_data || _state->raw_len == 0) {
+        if (error) *error = make_nvmtl_error(@"Library payload unavailable for serializeToURL", 20);
+        return NO;
+    }
+    NSData* d = [NSData dataWithBytesNoCopy:_state->raw_data length:_state->raw_len freeWhenDone:NO];
+    return [d writeToURL:url options:NSDataWritingAtomic error:error];
+}
+- (BOOL)shaderValidationEnabled { return _shaderValidationEnabled; }
+- (void)setShaderValidationEnabled:(BOOL)enabled { _shaderValidationEnabled = enabled; }
+
 @end
 
 // ============================================================================
@@ -1240,6 +1332,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 - (nullable id<MTLRenderPipelineState>)newRenderPipelineStateWithBinaryFunctions:(MTL4RenderPipelineBinaryFunctionsDescriptor*)binaryFunctionsDescriptor
                                                                            error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)binaryFunctionsDescriptor;
     (void)error;
     return self;
@@ -1296,6 +1389,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (nullable id<MTLRenderPipelineState>)newRenderPipelineStateWithAdditionalBinaryFunctions:(MTLRenderPipelineFunctionsDescriptor*)additionalBinaryFunctions
                                                                                      error:(NSError**)error {
+    if (error) *error = nil;
     (void)additionalBinaryFunctions;
     (void)error;
     return self;
@@ -1305,6 +1399,94 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 - (MTLSize)requiredThreadsPerTileThreadgroup API_AVAILABLE(macos(26.0)) { return MTLSizeMake(0, 0, 0); }
 - (MTLSize)requiredThreadsPerObjectThreadgroup API_AVAILABLE(macos(26.0)) { return MTLSizeMake(0, 0, 0); }
 - (MTLSize)requiredThreadsPerMeshThreadgroup API_AVAILABLE(macos(26.0)) { return MTLSizeMake(0, 0, 0); }
+
+- (uint64_t)uniqueIdentifier { return (uint64_t)(uintptr_t)_state; }
+- (uint64_t)gpuHandle { return _state ? _state->gpu_resource_id : (uint64_t)(uintptr_t)_state; }
+- (NSArray*)pipelineBinaries { return @[]; }
+- (NSInteger)shaderValidationState { return 0; }
+- (NSInteger)textureWriteRoundingMode { return 0; }
+- (uint32_t)getVertexShaderTelemetryID { return 0; }
+- (uint32_t)getFragmentShaderTelemetryID { return 0; }
+- (id<MTLFunctionHandle>)vertexFunctionHandleWithFunction:(id<MTLFunction>)fn { return [self functionHandleWithFunction:fn stage:MTLRenderStageVertex]; }
+- (id<MTLFunctionHandle>)fragmentFunctionHandleWithFunction:(id<MTLFunction>)fn { return [self functionHandleWithFunction:fn stage:MTLRenderStageFragment]; }
+- (id<MTLFunctionHandle>)tileFunctionHandleWithFunction:(id<MTLFunction>)fn { return [self functionHandleWithFunction:fn stage:MTLRenderStageTile]; }
+- (id<MTLFunctionHandle>)objectFunctionHandleWithFunction:(id<MTLFunction>)fn { return [self functionHandleWithFunction:fn stage:MTLRenderStageObject]; }
+- (id<MTLFunctionHandle>)meshFunctionHandleWithFunction:(id<MTLFunction>)fn { return [self functionHandleWithFunction:fn stage:MTLRenderStageMesh]; }
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableFromVertexStageWithDescriptor:(MTLVisibleFunctionTableDescriptor*)d { return [self newVisibleFunctionTableWithDescriptor:d stage:MTLRenderStageVertex]; }
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableFromFragmentStageWithDescriptor:(MTLVisibleFunctionTableDescriptor*)d { return [self newVisibleFunctionTableWithDescriptor:d stage:MTLRenderStageFragment]; }
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableFromTileStageWithDescriptor:(MTLVisibleFunctionTableDescriptor*)d { return [self newVisibleFunctionTableWithDescriptor:d stage:MTLRenderStageTile]; }
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableFromObjectStageWithDescriptor:(MTLVisibleFunctionTableDescriptor*)d { return [self newVisibleFunctionTableWithDescriptor:d stage:MTLRenderStageObject]; }
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableFromMeshStageWithDescriptor:(MTLVisibleFunctionTableDescriptor*)d { return [self newVisibleFunctionTableWithDescriptor:d stage:MTLRenderStageMesh]; }
+- (id<MTLIntersectionFunctionTable>)newVertexIntersectionFunctionTableWithDescriptor:(MTLIntersectionFunctionTableDescriptor*)d { return [self newIntersectionFunctionTableWithDescriptor:d stage:MTLRenderStageVertex]; }
+- (id<MTLIntersectionFunctionTable>)newFragmentIntersectionFunctionTableWithDescriptor:(MTLIntersectionFunctionTableDescriptor*)d { return [self newIntersectionFunctionTableWithDescriptor:d stage:MTLRenderStageFragment]; }
+- (id<MTLIntersectionFunctionTable>)newTileIntersectionFunctionTableWithDescriptor:(MTLIntersectionFunctionTableDescriptor*)d { return [self newIntersectionFunctionTableWithDescriptor:d stage:MTLRenderStageTile]; }
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithAdditionalBinaryFunctions:(NSArray*)vf fragmentAdditionalBinaryFunctions:(NSArray*)ff error:(NSError**)error {
+    if (error) *error = nil;
+    (void)vf; (void)ff;
+    return self;
+}
+- (id<MTLRenderPipelineState>)newTileRenderPipelineStateWithAdditionalBinaryFunctions:(NSArray*)tf error:(NSError**)error {
+    if (error) *error = nil;
+    (void)tf;
+    return self;
+}
+- (id)functionReflectionWithFunctionDescriptor:(id)fd stage:(MTLRenderStages)stage { (void)fd; (void)stage; return nil; }
+- (id)reflectionForFunctionDescriptor:(id)fd { (void)fd; return nil; }
+- (id)vertexDebugInstrumentationData { return nil; }
+- (id)fragmentDebugInstrumentationData { return nil; }
+- (id)tileDebugInstrumentationData { return nil; }
+- (id)objectDebugInstrumentationData { return nil; }
+- (id)meshDebugInstrumentationData { return nil; }
+- (NSData*)newVertexShaderDebugInfo { return nil; }
+- (NSData*)newFragmentShaderDebugInfo { return nil; }
+- (NSUInteger)vertexGlobalConstantsBase { return 0; }
+- (void)setVertexGlobalConstantsBase:(NSUInteger)v { (void)v; }
+- (NSUInteger)vertexGlobalConstantsSize { return 0; }
+- (void)setVertexGlobalConstantsSize:(NSUInteger)v { (void)v; }
+- (NSUInteger)fragmentGlobalConstantsBase { return 0; }
+- (void)setFragmentGlobalConstantsBase:(NSUInteger)v { (void)v; }
+- (NSUInteger)fragmentGlobalConstantsSize { return 0; }
+- (void)setFragmentGlobalConstantsSize:(NSUInteger)v { (void)v; }
+- (NSUInteger)tileGlobalConstantsBase { return 0; }
+- (void)setTileGlobalConstantsBase:(NSUInteger)v { (void)v; }
+- (NSUInteger)tileGlobalConstantsSize { return 0; }
+- (void)setTileGlobalConstantsSize:(NSUInteger)v { (void)v; }
+- (NSUInteger)objectGlobalConstantsBase { return 0; }
+- (void)setObjectGlobalConstantsBase:(NSUInteger)v { (void)v; }
+- (NSUInteger)objectGlobalConstantsSize { return 0; }
+- (void)setObjectGlobalConstantsSize:(NSUInteger)v { (void)v; }
+- (NSUInteger)meshGlobalConstantsBase { return 0; }
+- (void)setMeshGlobalConstantsBase:(NSUInteger)v { (void)v; }
+- (NSUInteger)meshGlobalConstantsSize { return 0; }
+- (void)setMeshGlobalConstantsSize:(NSUInteger)v { (void)v; }
+- (BOOL)usesMeshShaderEmulation { return NO; }
+- (void)setUsesMeshShaderEmulation:(BOOL)v { (void)v; }
+- (NSUInteger)emulationMeshMaxPrimitiveCount { return 0; }
+- (void)setEmulationMeshMaxPrimitiveCount:(NSUInteger)v { (void)v; }
+- (NSUInteger)emulationMeshMaxVertexCount { return 0; }
+- (void)setEmulationMeshMaxVertexCount:(NSUInteger)v { (void)v; }
+- (NSUInteger)emulationMeshSize { return 0; }
+- (void)setEmulationMeshSize:(NSUInteger)v { (void)v; }
+- (NSUInteger)emulationPayloadMemoryLength { return 0; }
+- (void)setEmulationPayloadMemoryLength:(NSUInteger)v { (void)v; }
+- (NSUInteger)emulationPrimitiveTopology { return 0; }
+- (void)setEmulationPrimitiveTopology:(NSUInteger)v { (void)v; }
+- (NSUInteger)emulationMeshShaderIntermediateBufferSlot { return 0; }
+- (void)setEmulationMeshShaderIntermediateBufferSlot:(NSUInteger)v { (void)v; }
+- (NSUInteger)emulationObjectShaderIntermediateBufferSlot { return 0; }
+- (void)setEmulationObjectShaderIntermediateBufferSlot:(NSUInteger)v { (void)v; }
+- (NSUInteger)emulationVertexShaderIntermediateBufferSlot { return 0; }
+- (void)setEmulationVertexShaderIntermediateBufferSlot:(NSUInteger)v { (void)v; }
+- (id)emulationMeshPrefixSum1PSO { return nil; }
+- (id)emulationMeshPrefixSum2PSO { return nil; }
+- (id)emulationMeshPrefixSum3PSO { return nil; }
+- (id)emulationMeshShaderPSO { return nil; }
+- (void)setEmulationMeshShaderPSO:(id)v { (void)v; }
+- (id)emulationNoObjectPrefixSumPSO { return nil; }
+- (id)emulationObjectPrefixSumPSO { return nil; }
+- (id)emulationObjectShaderPSO { return nil; }
+- (void)setEmulationObjectShaderPSO:(id)v { (void)v; }
+
 @end
 
 @implementation NVMTLComputePipelineState {
@@ -1372,6 +1554,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithBinaryFunctions:(NSArray<id<MTL4BinaryFunction>>*)additionalBinaryFunctions
                                                                              error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)additionalBinaryFunctions;
     (void)error;
     return self;
@@ -1403,6 +1586,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray<id<MTLFunction>>*)functions
                                                                                        error:(NSError**)error {
+    if (error) *error = nil;
     (void)functions;
     (void)error;
     return self;
@@ -1422,6 +1606,25 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (MTLShaderValidation)shaderValidation { return _shaderValidation; }
 - (MTLSize)requiredThreadsPerThreadgroup API_AVAILABLE(macos(26.0)) { return _requiredTG; }
+
+- (uint64_t)uniqueIdentifier { return (uint64_t)(uintptr_t)_state; }
+- (uint64_t)gpuHandle { return _state ? _state->gpu_resource_id : (uint64_t)(uintptr_t)_state; }
+- (NSArray*)pipelineBinaries { return @[]; }
+- (id)debugInstrumentationData { return nil; }
+- (id)functionReflectionWithFunctionDescriptor:(id)fd { (void)fd; return nil; }
+- (uint32_t)getComputeKernelTelemetryID { return 0; }
+- (NSUInteger)globalConstantsBase { return 0; }
+- (void)setGlobalConstantsBase:(NSUInteger)v { (void)v; }
+- (NSUInteger)globalConstantsSize { return 0; }
+- (void)setGlobalConstantsSize:(NSUInteger)v { (void)v; }
+- (id<MTLComputePipelineState>)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray*)fns resourceIndices:(NSUInteger*)indices error:(NSError**)error {
+    if (error) *error = nil;
+    (void)fns; (void)indices;
+    return self;
+}
+- (NSInteger)shaderValidationState { return 0; }
+- (NSInteger)textureWriteRoundingMode { return 0; }
+
 @end
 
 // ============================================================================
@@ -1453,6 +1656,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (BOOL)addComputePipelineFunctionsWithDescriptor:(MTLComputePipelineDescriptor*)descriptor
                                             error:(NSError**)error {
+    if (error) *error = nil;
     (void)error;
     if (descriptor) [_entries addObject:[descriptor copy]];
     return YES;
@@ -1460,6 +1664,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (BOOL)addRenderPipelineFunctionsWithDescriptor:(MTLRenderPipelineDescriptor*)descriptor
                                            error:(NSError**)error {
+    if (error) *error = nil;
     (void)error;
     if (descriptor) [_entries addObject:[descriptor copy]];
     return YES;
@@ -1467,6 +1672,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (BOOL)addTileRenderPipelineFunctionsWithDescriptor:(MTLTileRenderPipelineDescriptor*)descriptor
                                                error:(NSError**)error {
+    if (error) *error = nil;
     (void)error;
     if (descriptor) [_entries addObject:[descriptor copy]];
     return YES;
@@ -1474,6 +1680,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (BOOL)addMeshRenderPipelineFunctionsWithDescriptor:(MTLMeshRenderPipelineDescriptor*)descriptor
                                                error:(NSError**)error {
+    if (error) *error = nil;
     (void)error;
     if (descriptor) [_entries addObject:[descriptor copy]];
     return YES;
@@ -1481,6 +1688,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 
 - (BOOL)addLibraryWithDescriptor:(MTLStitchedLibraryDescriptor*)descriptor
                            error:(NSError**)error {
+    if (error) *error = nil;
     (void)error;
     if (descriptor) [_entries addObject:[descriptor copy]];
     return YES;
@@ -1489,6 +1697,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 - (BOOL)addFunctionWithDescriptor:(MTLFunctionDescriptor*)descriptor
                           library:(id<MTLLibrary>)library
                             error:(NSError**)error {
+    if (error) *error = nil;
     (void)library;
     (void)error;
     if (descriptor) [_entries addObject:[descriptor copy]];
@@ -1496,6 +1705,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 }
 
 - (BOOL)serializeToURL:(NSURL*)url error:(NSError**)error {
+    if (error) *error = nil;
     if (!url) {
         if (error) *error = make_nvmtl_error(@"Invalid archive URL", 10);
         return NO;
@@ -1544,6 +1754,7 @@ static NSArray<id<MTLBinding>>* build_bindings_from_bda_mask(uint32_t bda_mask) 
 }
 
 - (BOOL)serializeToURL:(NSURL*)url error:(NSError**)error {
+    if (error) *error = nil;
     if (!url) {
         if (error) *error = make_nvmtl_error(@"Invalid dynamic library URL", 11);
         return NO;
@@ -1716,6 +1927,7 @@ API_AVAILABLE(macos(26.0))
 - (void)setLabel:(nullable NSString*)label { _label = [label copy]; }
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTL4ComputePipelineDescriptor*)descriptor
                                                                         error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     if (error) *error = make_nvmtl_error(@"Pipeline not found in MTL4Archive", 20);
     return nil;
@@ -1723,11 +1935,13 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTL4ComputePipelineDescriptor*)descriptor
                                                      dynamicLinkingDescriptor:(MTL4PipelineStageDynamicLinkingDescriptor*)dynamicLinkingDescriptor
                                                                         error:(NSError**)error {
+    if (error) *error = nil;
     (void)dynamicLinkingDescriptor;
     return [self newComputePipelineStateWithDescriptor:descriptor error:error];
 }
 - (nullable id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTL4PipelineDescriptor*)descriptor
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     if (error) *error = make_nvmtl_error(@"Render pipeline not found in MTL4Archive", 21);
     return nil;
@@ -1735,11 +1949,13 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTL4PipelineDescriptor*)descriptor
                                                    dynamicLinkingDescriptor:(MTL4RenderPipelineDynamicLinkingDescriptor*)dynamicLinkingDescriptor
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     (void)dynamicLinkingDescriptor;
     return [self newRenderPipelineStateWithDescriptor:descriptor error:error];
 }
 - (nullable id<MTL4BinaryFunction>)newBinaryFunctionWithDescriptor:(MTL4BinaryFunctionDescriptor*)descriptor
                                                              error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     if (error) *error = make_nvmtl_error(@"Binary function not found in MTL4Archive", 22);
     return nil;
@@ -1752,6 +1968,7 @@ API_AVAILABLE(macos(26.0))
 
 @implementation NVMTL4PipelineDataSetSerializer
 - (BOOL)serializeAsArchiveAndFlushToURL:(NSURL*)url error:(NSError**)error {
+    if (error) *error = nil;
     if (!url) {
         if (error) *error = make_nvmtl_error(@"Invalid URL", 23);
         return NO;
@@ -1760,6 +1977,7 @@ API_AVAILABLE(macos(26.0))
     return [d writeToURL:url options:NSDataWritingAtomic error:error];
 }
 - (nullable NSData*)serializeAsPipelinesScriptWithError:(NSError**)error {
+    if (error) *error = nil;
     (void)error;
     return [NSData data];
 }
@@ -1814,6 +2032,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLLibrary>)newLibraryWithDescriptor:(MTL4LibraryDescriptor*)descriptor
                                               error:(NSError**)error {
+    if (error) *error = nil;
     NVMTLDevice* dev = _device;
     if (!dev || !descriptor) {
         if (error) *error = make_nvmtl_error(@"Invalid MTL4LibraryDescriptor", 30);
@@ -1827,11 +2046,13 @@ API_AVAILABLE(macos(26.0))
 }
 
 - (nullable id<MTLDynamicLibrary>)newDynamicLibrary:(id<MTLLibrary>)library error:(NSError**)error {
+    if (error) *error = nil;
     NVMTLDevice* dev = _device;
     return dev ? [dev newDynamicLibrary:library error:error] : nil;
 }
 
 - (nullable id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL*)url error:(NSError**)error {
+    if (error) *error = nil;
     NVMTLDevice* dev = _device;
     return dev ? [dev newDynamicLibraryWithURL:url error:error] : nil;
 }
@@ -1839,6 +2060,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTL4ComputePipelineDescriptor*)descriptor
                                                           compilerTaskOptions:(nullable MTL4CompilerTaskOptions*)compilerTaskOptions
                                                                         error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     (void)compilerTaskOptions;
     if (error) *error = make_nvmtl_error(@"MTL4ComputePipelineDescriptor compilation unsupported without function descriptor", 32);
@@ -1849,6 +2071,7 @@ API_AVAILABLE(macos(26.0))
                                                      dynamicLinkingDescriptor:(nullable MTL4PipelineStageDynamicLinkingDescriptor*)dynamicLinkingDescriptor
                                                           compilerTaskOptions:(nullable MTL4CompilerTaskOptions*)compilerTaskOptions
                                                                         error:(NSError**)error {
+    if (error) *error = nil;
     (void)dynamicLinkingDescriptor;
     return [self newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:compilerTaskOptions error:error];
 }
@@ -1856,6 +2079,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTL4PipelineDescriptor*)descriptor
                                                         compilerTaskOptions:(nullable MTL4CompilerTaskOptions*)compilerTaskOptions
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     (void)compilerTaskOptions;
     if (error) *error = make_nvmtl_error(@"MTL4PipelineDescriptor compilation unsupported without function descriptor", 33);
@@ -1866,6 +2090,7 @@ API_AVAILABLE(macos(26.0))
                                                    dynamicLinkingDescriptor:(nullable MTL4RenderPipelineDynamicLinkingDescriptor*)dynamicLinkingDescriptor
                                                         compilerTaskOptions:(nullable MTL4CompilerTaskOptions*)compilerTaskOptions
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     (void)dynamicLinkingDescriptor;
     return [self newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:compilerTaskOptions error:error];
 }
@@ -1873,6 +2098,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLRenderPipelineState>)newRenderPipelineStateBySpecializationWithDescriptor:(MTL4PipelineDescriptor*)descriptor
                                                                                    pipeline:(id<MTLRenderPipelineState>)pipeline
                                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     (void)error;
     return pipeline;
@@ -1881,6 +2107,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTL4BinaryFunction>)newBinaryFunctionWithDescriptor:(MTL4BinaryFunctionDescriptor*)descriptor
                                                compilerTaskOptions:(nullable MTL4CompilerTaskOptions*)compilerTaskOptions
                                                              error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     (void)compilerTaskOptions;
     if (error) *error = make_nvmtl_error(@"Binary function compilation requires IR input", 34);
@@ -1983,6 +2210,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTL4MachineLearningPipelineState>)newMachineLearningPipelineStateWithDescriptor:(MTL4MachineLearningPipelineDescriptor*)descriptor
                                                                                          error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     if (error) *error = make_nvmtl_error(@"ML pipeline unsupported", 35);
     return nil;
@@ -3022,6 +3250,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLCounterSampleBuffer>)newCounterSampleBufferWithDescriptor:(MTLCounterSampleBufferDescriptor*)descriptor
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     (void)error;
     return [[NVMTLCounterSampleBuffer alloc] initWithDevice:self descriptor:descriptor];
 }
@@ -3048,6 +3277,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTL4CounterHeap>)newCounterHeapWithDescriptor:(MTL4CounterHeapDescriptor*)descriptor
                                                        error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)error;
     return [[NVMTL4CounterHeap alloc] initWithDescriptor:descriptor];
 }
@@ -3353,6 +3583,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLResidencySet>)newResidencySetWithDescriptor:(MTLResidencySetDescriptor*)descriptor
                                                         error:(NSError**)error
     API_AVAILABLE(macos(15.0)) {
+    if (error) *error = nil;
     if (!_za_dev) {
         if (error) *error = make_nvmtl_error(@"Device uninitialized", 40);
         return nil;
@@ -3373,6 +3604,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLTensor>)newTensorWithDescriptor:(MTLTensorDescriptor*)descriptor
                                             error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)descriptor;
     if (error) *error = make_nvmtl_error(@"MTL4 Tensor allocation unsupported", 42);
     return nil;
@@ -3380,6 +3612,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLLogState>)newLogStateWithDescriptor:(MTLLogStateDescriptor*)descriptor
                                                 error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     (void)error;
     return nil;
@@ -3394,6 +3627,7 @@ API_AVAILABLE(macos(26.0))
 }
 
 - (nullable id<MTLLibrary>)newDefaultLibraryWithBundle:(NSBundle*)bundle error:(NSError**)error {
+    if (error) *error = nil;
     if (!bundle) {
         if (error) *error = make_nvmtl_error(@"Nil bundle", 50);
         return nil;
@@ -3410,6 +3644,7 @@ API_AVAILABLE(macos(26.0))
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #pragma clang diagnostic ignored "-Wdeprecated-implementations"
 - (nullable id<MTLLibrary>)newLibraryWithFile:(NSString*)filepath error:(NSError**)error {
+    if (error) *error = nil;
     if (!filepath) {
         if (error) *error = make_nvmtl_error(@"Nil filepath", 52);
         return nil;
@@ -3428,6 +3663,7 @@ API_AVAILABLE(macos(26.0))
 #pragma clang diagnostic pop
 
 - (nullable id<MTLLibrary>)newLibraryWithURL:(NSURL*)url error:(NSError**)error {
+    if (error) *error = nil;
     if (!url) {
         if (error) *error = make_nvmtl_error(@"Nil URL", 54);
         return nil;
@@ -3445,6 +3681,7 @@ API_AVAILABLE(macos(26.0))
 }
 
 - (nullable id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError**)error {
+    if (error) *error = nil;
     if (!data || !_za_dev) {
         if (error) *error = make_nvmtl_error(@"Nil dispatch_data_t", 56);
         return nil;
@@ -3470,6 +3707,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLLibrary>)newLibraryWithSource:(NSString*)source
                                         options:(MTLCompileOptions*)options
                                           error:(NSError**)error {
+    if (error) *error = nil;
     if (!_za_dev || !source) {
         if (error) *error = make_nvmtl_error(@"Invalid shader source", 58);
         return nil;
@@ -3551,6 +3789,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLLibrary>)newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor*)descriptor
                                                       error:(NSError**)error {
+    if (error) *error = nil;
     (void)descriptor;
     if (error) *error = make_nvmtl_error(@"Stitched library requires precompiled AIR", 62);
     return nil;
@@ -3559,11 +3798,13 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLLibrary>)newLibraryWithStitchedDescriptor:(id)descriptor
                                    destinationBinaryArchive:(id)archive
                                                       error:(NSError**)error {
+    if (error) *error = nil;
     (void)archive;
     return [self newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor*)descriptor error:error];
 }
 
 - (nullable id<MTLLibrary>)newLibraryWithStitchedDescriptorSPI:(id)descriptor error:(NSError**)error {
+    if (error) *error = nil;
     return [self newLibraryWithStitchedDescriptor:(MTLStitchedLibraryDescriptor*)descriptor error:error];
 }
 
@@ -3577,6 +3818,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLLibrary>)newLibraryWithDAG:(NSString*)dag
                                    functions:(NSArray*)functions
                                        error:(NSError**)error {
+    if (error) *error = nil;
     (void)dag;
     (void)functions;
     if (error) *error = make_nvmtl_error(@"DAG library unsupported", 63);
@@ -3586,6 +3828,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id)newLibraryWithCIFilters:(id)functions
                imageFilterFunctionInfo:(const void*)info
                                  error:(NSError**)error {
+    if (error) *error = nil;
     (void)functions;
     (void)info;
     if (error) *error = make_nvmtl_error(@"CIFilter library unsupported", 64);
@@ -3595,10 +3838,12 @@ API_AVAILABLE(macos(26.0))
 - (nullable id)newLibraryWithImageFilterFunctionsSPI:(id)functions
                              imageFilterFunctionInfo:(const void*)info
                                                error:(NSError**)error {
+    if (error) *error = nil;
     return [self newLibraryWithCIFilters:functions imageFilterFunctionInfo:info error:error];
 }
 
 - (nullable id<MTLDynamicLibrary>)newDynamicLibrary:(id<MTLLibrary>)library error:(NSError**)error {
+    if (error) *error = nil;
     if (!library) {
         if (error) *error = make_nvmtl_error(@"Nil library", 65);
         return nil;
@@ -3609,6 +3854,7 @@ API_AVAILABLE(macos(26.0))
 }
 
 - (nullable id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL*)url error:(NSError**)error {
+    if (error) *error = nil;
     id<MTLLibrary> lib = [self newLibraryWithURL:url error:error];
     if (!lib) return nil;
     return [[NVMTLDynamicLibrary alloc] initWithDevice:self
@@ -3618,6 +3864,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor*)descriptor
                                                           error:(NSError**)error {
+    if (error) *error = nil;
     (void)error;
     return [[NVMTLBinaryArchive alloc] initWithDevice:self descriptor:descriptor];
 }
@@ -3625,6 +3872,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTL4Archive>)newArchiveWithURL:(NSURL*)url
                                         error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)url;
     (void)error;
     return [[NVMTL4Archive alloc] initWithDevice:self];
@@ -3632,6 +3880,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor*)descriptor
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     return [self newRenderPipelineStateWithDescriptor:descriptor
                                               options:MTLPipelineOptionNone
                                            reflection:nil
@@ -3642,6 +3891,7 @@ API_AVAILABLE(macos(26.0))
                                                                     options:(MTLPipelineOption)options
                                                                  reflection:(MTLAutoreleasedRenderPipelineReflection*)reflection
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     if (!_za_dev || !descriptor || !descriptor.vertexFunction) {
         if (error) *error = make_nvmtl_error(@"RenderPipelineDescriptor missing vertexFunction", 70);
         return nil;
@@ -3722,6 +3972,7 @@ API_AVAILABLE(macos(26.0))
                                                                         options:(MTLPipelineOption)options
                                                                      reflection:(MTLAutoreleasedRenderPipelineReflection*)reflection
                                                                           error:(NSError**)error {
+    if (error) *error = nil;
     (void)options;
     if (!descriptor || !descriptor.tileFunction) {
         if (error) *error = make_nvmtl_error(@"Tile descriptor missing tileFunction", 73);
@@ -3751,6 +4002,7 @@ API_AVAILABLE(macos(26.0))
                                                                         options:(MTLPipelineOption)options
                                                                      reflection:(MTLAutoreleasedRenderPipelineReflection*)reflection
                                                                           error:(NSError**)error {
+    if (error) *error = nil;
     (void)options;
     if (!descriptor || !descriptor.meshFunction) {
         if (error) *error = make_nvmtl_error(@"Mesh descriptor missing meshFunction", 75);
@@ -3778,6 +4030,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)computeFunction
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     return [self newComputePipelineStateWithFunction:computeFunction
                                              options:MTLPipelineOptionNone
                                           reflection:nil
@@ -3788,6 +4041,7 @@ API_AVAILABLE(macos(26.0))
                                                                     options:(MTLPipelineOption)options
                                                                  reflection:(MTLAutoreleasedComputePipelineReflection*)reflection
                                                                       error:(NSError**)error {
+    if (error) *error = nil;
     if (!_za_dev || !computeFunction) {
         if (error) *error = make_nvmtl_error(@"Compute pipeline missing computeFunction", 80);
         return nil;
@@ -3840,6 +4094,7 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor*)descriptor
                                                                         error:(NSError**)error {
+    if (error) *error = nil;
     return [self newComputePipelineStateWithDescriptor:descriptor
                                                options:MTLPipelineOptionNone
                                             reflection:nil
@@ -3850,6 +4105,7 @@ API_AVAILABLE(macos(26.0))
                                                                       options:(MTLPipelineOption)options
                                                                    reflection:(MTLAutoreleasedComputePipelineReflection*)reflection
                                                                         error:(NSError**)error {
+    if (error) *error = nil;
     if (!descriptor || !descriptor.computeFunction) {
         if (error) *error = make_nvmtl_error(@"ComputePipelineDescriptor missing computeFunction", 83);
         return nil;
@@ -4033,6 +4289,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTL4CommandQueue>)newMTL4CommandQueueWithDescriptor:(MTL4CommandQueueDescriptor*)descriptor
                                                               error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)error;
     return [[NVMTL4Queue alloc] initWithDevice:self label:(descriptor ? descriptor.label : nil)];
 }
@@ -4044,6 +4301,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTL4CommandAllocator>)newCommandAllocatorWithDescriptor:(MTL4CommandAllocatorDescriptor*)descriptor
                                                                  error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)error;
     return [[NVMTL4Allocator alloc] initWithDevice:self label:(descriptor ? descriptor.label : nil)];
 }
@@ -4055,6 +4313,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTL4ArgumentTable>)newArgumentTableWithDescriptor:(MTL4ArgumentTableDescriptor*)descriptor
                                                            error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)error;
     return [[NVMTL4ArgumentTable alloc] initWithDevice:self descriptor:descriptor];
 }
@@ -4062,6 +4321,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLTextureViewPool>)newTextureViewPoolWithDescriptor:(MTLResourceViewPoolDescriptor*)descriptor
                                                               error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)descriptor;
     if (error) *error = make_nvmtl_error(@"MTLTextureViewPool not supported", 90);
     return nil;
@@ -4070,6 +4330,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTL4Compiler>)newCompilerWithDescriptor:(MTL4CompilerDescriptor*)descriptor
                                                  error:(NSError**)error
     API_AVAILABLE(macos(26.0)) {
+    if (error) *error = nil;
     (void)error;
     return [[NVMTL4Compiler alloc] initWithDevice:self descriptor:descriptor];
 }
@@ -4087,18 +4348,21 @@ API_AVAILABLE(macos(26.0))
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-implementations"
 - (nullable id<MTLIOFileHandle>)newIOHandleWithURL:(NSURL*)url error:(NSError**)error {
+    if (error) *error = nil;
     return [self newIOFileHandleWithURL:url error:error];
 }
 
 - (nullable id<MTLIOFileHandle>)newIOHandleWithURL:(NSURL*)url
                                  compressionMethod:(MTLIOCompressionMethod)compressionMethod
                                              error:(NSError**)error {
+    if (error) *error = nil;
     return [self newIOFileHandleWithURL:url compressionMethod:compressionMethod error:error];
 }
 #pragma clang diagnostic pop
 
 - (nullable id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL*)url
                                                  error:(NSError**)error API_AVAILABLE(macos(14.0)) {
+    if (error) *error = nil;
     (void)url;
     if (error) *error = make_nvmtl_error(@"MTLIOFileHandle unsupported", 91);
     return nil;
@@ -4107,6 +4371,7 @@ API_AVAILABLE(macos(26.0))
 - (nullable id<MTLIOFileHandle>)newIOFileHandleWithURL:(NSURL*)url
                                      compressionMethod:(MTLIOCompressionMethod)compressionMethod
                                                  error:(NSError**)error API_AVAILABLE(macos(14.0)) {
+    if (error) *error = nil;
     (void)url;
     (void)compressionMethod;
     if (error) *error = make_nvmtl_error(@"MTLIOFileHandle compressed unsupported", 92);
@@ -4115,9 +4380,16 @@ API_AVAILABLE(macos(26.0))
 
 - (nullable id<MTLIOCommandQueue>)newIOCommandQueueWithDescriptor:(MTLIOCommandQueueDescriptor*)descriptor
                                                             error:(NSError**)error API_AVAILABLE(macos(13.0)) {
+    if (error) *error = nil;
     (void)descriptor;
     if (error) *error = make_nvmtl_error(@"MTLIOCommandQueue unsupported", 93);
     return nil;
+}
+
+- (nullable id<MTLIndirectCommandBuffer>)newIndirectCommandBufferWithDescriptor:(MTLIndirectCommandBufferDescriptor*)descriptor
+                                                                     maxCount:(NSUInteger)maxCount
+                                                                      options:(MTLResourceOptions)options {
+    return [self newIndirectCommandBufferWithDescriptor:descriptor maxCommandCount:maxCount options:options];
 }
 
 @end

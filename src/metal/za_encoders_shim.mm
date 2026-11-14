@@ -767,6 +767,24 @@ static inline void za_fill_render_pass_desc(
     (void)sampleBuffer; (void)sampleIndex; (void)barrier;
 }
 
+- (void)addSplitHandler:(void (^)(id<MTLCommandEncoder>))handler { (void)handler; }
+- (BOOL)isMemorylessRender { return NO; }
+- (void)setDepthClipModeSPI:(NSUInteger)depthClipMode { [self setDepthClipMode:(MTLDepthClipMode)depthClipMode]; }
+- (void)setFragmentTexture:(id<MTLTexture>)texture atTextureIndex:(NSUInteger)textureIndex samplerState:(id<MTLSamplerState>)sampler atSamplerIndex:(NSUInteger)samplerIndex {
+    [self setFragmentTexture:texture atIndex:textureIndex];
+    [self setFragmentSamplerState:sampler atIndex:samplerIndex];
+}
+- (void)setMeshVisibleFunctionTable:(id<MTLVisibleFunctionTable>)functionTable atBufferIndex:(NSUInteger)bufferIndex { (void)functionTable; (void)bufferIndex; }
+- (void)setMeshVisibleFunctionTables:(const id<MTLVisibleFunctionTable> __unsafe_unretained [])functionTables withBufferRange:(NSRange)bufferRange { (void)functionTables; (void)bufferRange; }
+- (void)setObjectVisibleFunctionTable:(id<MTLVisibleFunctionTable>)functionTable atBufferIndex:(NSUInteger)bufferIndex { (void)functionTable; (void)bufferIndex; }
+- (void)setObjectVisibleFunctionTables:(const id<MTLVisibleFunctionTable> __unsafe_unretained [])functionTables withBufferRange:(NSRange)bufferRange { (void)functionTables; (void)bufferRange; }
+- (void)setToolsDispatchBufferSPI:(uint64_t)addr atIndex:(NSUInteger)index stages:(NSUInteger)stages { (void)addr; (void)index; (void)stages; }
+- (void)setVertexAmplificationMode:(NSUInteger)mode value:(NSUInteger)value { (void)mode; (void)value; }
+- (void)useResidencySet:(id<MTLResidencySet>)residencySet { (void)residencySet; }
+- (void)useResidencySets:(const id<MTLResidencySet> __unsafe_unretained [])residencySets count:(NSUInteger)count { (void)residencySets; (void)count; }
+- (id)endEncodingAndRetrieveProgramAddressTable { [self endEncoding]; return nil; }
+- (void)insertSplit {}
+
 @end
 
 // ============================================================================
@@ -1327,6 +1345,7 @@ static NSArray* za_copy_obj_array(const id __unsafe_unretained *objs, NSUInteger
     MTLStoreAction _stencilStoreAction;
     BOOL _hasStencilStoreAction;
     BOOL _ended;
+    BOOL _separateCommits;
 }
 
 - (instancetype)initWithCommandBuffer:(NVMTLCommandBuffer *)cb descriptor:(MTLRenderPassDescriptor *)descriptor {
@@ -1438,6 +1457,11 @@ static NSArray* za_copy_obj_array(const id __unsafe_unretained *objs, NSUInteger
     }
     [realEnc endEncoding];
 }
+
+- (BOOL)separateCommits { return _separateCommits; }
+- (void)setSeparateCommits:(BOOL)separateCommits { _separateCommits = separateCommits; }
+- (id)endEncodingAndRetrieveProgramAddressTable { [self endEncoding]; return nil; }
+- (void)insertSplit {}
 
 @end
 
@@ -1655,6 +1679,16 @@ static NSArray* za_copy_obj_array(const id __unsafe_unretained *objs, NSUInteger
 - (void)sampleCountersInBuffer:(id<MTLCounterSampleBuffer>)sampleBuffer atSampleIndex:(NSUInteger)sampleIndex withBarrier:(BOOL)barrier {
     (void)sampleBuffer; (void)sampleIndex; (void)barrier;
 }
+
+- (void)setThreadgroupDistributionMode:(NSInteger)mode { (void)mode; }
+- (id)newKernelDebugInfo { return nil; }
+- (void)setThreadgroupDistributionModeWithClusterGroupIndex:(uint32_t)index { (void)index; }
+- (void)setThreadgroupPackingDisabled:(BOOL)disabled { (void)disabled; }
+- (void)setToolsDispatchBufferSPI:(uint64_t)addr atIndex:(NSUInteger)index { (void)addr; (void)index; }
+- (void)useResidencySet:(id<MTLResidencySet>)residencySet { (void)residencySet; }
+- (void)useResidencySets:(const id<MTLResidencySet> __unsafe_unretained [])residencySets count:(NSUInteger)count { (void)residencySets; (void)count; }
+- (id)endEncodingAndRetrieveProgramAddressTable { [self endEncoding]; return nil; }
+- (void)insertSplit {}
 
 @end
 
@@ -1883,6 +1917,46 @@ static NSArray* za_copy_obj_array(const id __unsafe_unretained *objs, NSUInteger
     (void)sourceTensor; (void)sourceOrigin; (void)sourceDimensions; (void)destinationTensor; (void)destinationOrigin; (void)destinationDimensions;
 }
 
+struct ZaTensorSliceSPI { __unsafe_unretained id a; __unsafe_unretained id b; };
+- (void)copyFromTensor:(id)sourceTensor sourceSlice:(struct ZaTensorSliceSPI)sourceSlice toTensor:(id)destinationTensor destinationSlice:(struct ZaTensorSliceSPI)destinationSlice {
+    (void)sourceTensor; (void)sourceSlice; (void)destinationTensor; (void)destinationSlice;
+}
+- (void)copyFromTexture:(id<MTLTexture>)sourceTexture sourceSlice:(NSUInteger)sourceSlice sourceLevel:(NSUInteger)sourceLevel sourceOrigin:(MTLOrigin)sourceOrigin sourceSize:(MTLSize)sourceSize toTexture:(id<MTLTexture>)destinationTexture destinationSlice:(NSUInteger)destinationSlice destinationLevel:(NSUInteger)destinationLevel destinationOrigin:(MTLOrigin)destinationOrigin options:(MTLBlitOption)options {
+    (void)options;
+    [self copyFromTexture:sourceTexture sourceSlice:sourceSlice sourceLevel:sourceLevel sourceOrigin:sourceOrigin sourceSize:sourceSize toTexture:destinationTexture destinationSlice:destinationSlice destinationLevel:destinationLevel destinationOrigin:destinationOrigin];
+}
+- (void)fillBuffer:(id<MTLBuffer>)buffer range:(NSRange)range pattern4:(uint32_t)pattern4 {
+    if (!buffer || range.length == 0) return;
+    void* ptr = [buffer contents];
+    if (ptr && (range.location + range.length) <= [buffer length]) {
+        uint8_t* dst = (uint8_t*)ptr + range.location;
+        NSUInteger i = 0;
+        for (; i + 4 <= range.length; i += 4) memcpy(dst + i, &pattern4, 4);
+        if (i < range.length) memcpy(dst + i, &pattern4, range.length - i);
+        return;
+    }
+    [self fillBuffer:buffer range:range value:(uint8_t)(pattern4 & 0xFFu)];
+}
+- (void)fillTexture:(id<MTLTexture>)texture level:(NSUInteger)level slice:(NSUInteger)slice region:(MTLRegion)region bytes:(const void*)bytes length:(NSUInteger)length {
+    (void)texture; (void)level; (void)slice; (void)region; (void)bytes; (void)length;
+}
+- (void)fillTexture:(id<MTLTexture>)texture level:(NSUInteger)level slice:(NSUInteger)slice region:(MTLRegion)region color:(MTLClearColor)color {
+    (void)texture; (void)level; (void)slice; (void)region; (void)color;
+}
+- (void)fillTexture:(id<MTLTexture>)texture level:(NSUInteger)level slice:(NSUInteger)slice region:(MTLRegion)region color:(MTLClearColor)color pixelFormat:(MTLPixelFormat)pixelFormat {
+    (void)texture; (void)level; (void)slice; (void)region; (void)color; (void)pixelFormat;
+}
+- (void)invalidateCompressedTexture:(id<MTLTexture>)texture { (void)texture; }
+- (void)invalidateCompressedTexture:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level { (void)texture; (void)slice; (void)level; }
+- (void)optimizeContentsForTexture:(id<MTLTexture>)texture readAccessPattern:(NSInteger)pattern readAccessor:(NSInteger)accessor {
+    (void)texture; (void)pattern; (void)accessor;
+}
+- (void)optimizeContentsForTexture:(id<MTLTexture>)texture readAccessPattern:(NSInteger)pattern readAccessor:(NSInteger)accessor slice:(NSUInteger)slice level:(NSUInteger)level {
+    (void)texture; (void)pattern; (void)accessor; (void)slice; (void)level;
+}
+- (id)endEncodingAndRetrieveProgramAddressTable { [self endEncoding]; return nil; }
+- (void)insertSplit {}
+
 @end
 
 // ============================================================================
@@ -1953,6 +2027,9 @@ static NSArray* za_copy_obj_array(const id __unsafe_unretained *objs, NSUInteger
     (void)sourceTexture; (void)sourceSlice; (void)sourceLevel; (void)sourceOrigin; (void)sourceSize;
     (void)destinationTexture; (void)destinationSlice; (void)destinationLevel; (void)destinationOrigin;
 }
+
+- (id)endEncodingAndRetrieveProgramAddressTable { [self endEncoding]; return nil; }
+- (void)insertSplit {}
 
 @end
 
